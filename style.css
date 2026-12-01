@@ -318,3 +318,4 @@ input[type="date"]{min-height:50px;}
 .breathe{flex-direction:column; gap:6px; height:138px; margin:0 0 6px;}
 .breathe-ring{position:relative; width:96px; height:96px; flex-shrink:0;}
 .breathe-text{font-size:17px; text-shadow:none;}
+@media (prefers-reduced-motion:no-preference){ .bubble.swap{animation:pop .35s cubic-bezier(.3,1.6,.5,1);} }

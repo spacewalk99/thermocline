@@ -56,6 +56,7 @@
     celebrateMsg: "",
     timerGoalSec: 0,
     timerAlerted: false,
+    bear: { key: "", idx: -1 },
     badgeNotice: null,
     toast: null,
     timerRunning: false,
@@ -870,40 +871,143 @@
     return o.join("");
   }
 
+  /* ---------- bear messages ---------- */
+  function weekText(c){ return c.week + " of " + c.goal + " days this week"; }
+  function agoText(c){ return "Last dip " + (c.days === 1 ? "yesterday" : c.days + " days ago") + "."; }
+
+  var BEAR = {
+    first: [
+      function(c){ return ["Ready for your first dip?", "Start the timer, then log it."]; },
+      function(c){ return ["Every polar bear starts somewhere.", "Your first dip is one tap away."]; },
+      function(c){ return ["Cold water is waiting.", "Pick a goal and press start."]; },
+      function(c){ return ["First dip energy!", "Short and steady wins."]; },
+      function(c){ return ["I'll be right here cheering.", "Go when you're ready."]; },
+      function(c){ return ["Big journeys start with one cold toe.", "Tap Start plunge."]; }
+    ],
+    today: [
+      function(c){ return c.streak > 1 ? ["Day " + c.streak + " in a row.", weekText(c)] : ["Nice dip today.", weekText(c)]; },
+      function(c){ return ["You showed up. That's the hard part.", weekText(c)]; },
+      function(c){ return ["Warm drink, dry socks, proud bear.", ""]; },
+      function(c){ return ["That's how it's done.", weekText(c)]; },
+      function(c){ return ["Cold and proud!", ""]; },
+      function(c){ return ["Look at you, glowing.", "Nice work today."]; },
+      function(c){ return ["Today's dip is in the bank.", weekText(c)]; },
+      function(c){ return ["Rest up. The water will be here tomorrow.", ""]; },
+      function(c){ return ["Frosty work!", ""]; },
+      function(c){ return c.week >= c.goal ? ["Weekly goal smashed.", weekText(c)] : ["Another one done.", (c.goal - c.week) + " more for your weekly goal."]; }
+    ],
+    ready: [
+      function(c){ return ["Ready when you are.", agoText(c)]; },
+      function(c){ return ["The water's calling.", agoText(c)]; },
+      function(c){ return ["Shoulders down, breathe slow.", "Then start when you're ready."]; },
+      function(c){ return ["Small dip, big mood.", ""]; },
+      function(c){ return ["No rush. Just show up.", ""]; },
+      function(c){ return ["Cold water, clear head.", ""]; },
+      function(c){ return ["One breath at a time.", "A long exhale does the work."]; },
+      function(c){ return ["You've got this.", ""]; },
+      function(c){ return ["Good day for a dip.", agoText(c)]; },
+      function(c){ return c.streak > 0 ? ["Keep the streak alive.", "Day " + c.streak + " so far."] : ["Fresh start today.", ""]; }
+    ],
+    sleepy: [
+      function(c){ return ["It's been " + c.days + " days.", "The water's waiting."]; },
+      function(c){ return ["Zzz... wake me for a dip?", ""]; },
+      function(c){ return ["I was napping. Fancy a dip?", ""]; },
+      function(c){ return ["Even bears need a nudge.", "One short dip gets you going."]; },
+      function(c){ return ["No guilt. Just one minute.", "Start small."]; },
+      function(c){ return ["Missed you. " + c.days + " days is nothing.", ""]; },
+      function(c){ return ["Cold water doesn't mind the gap.", "Pick up where you left off."]; },
+      function(c){ return ["A one-minute dip still counts.", ""]; }
+    ],
+    plunge: [
+      function(c){ return ["In the water.", "Steady breaths, long exhale."]; },
+      function(c){ return ["Shoulders down.", "Let the cold pass over you."]; },
+      function(c){ return ["Breathe out slowly.", ""]; },
+      function(c){ return ["Stay calm. You're doing it.", ""]; },
+      function(c){ return ["Relax your jaw.", ""]; },
+      function(c){ return ["Cold is just a feeling.", "It passes."]; },
+      function(c){ return ["Smooth, slow breaths.", "In through the nose."]; },
+      function(c){ return ["You're braver than you think.", ""]; },
+      function(c){ return ["Soft eyes, relaxed face.", ""]; },
+      function(c){ return ["Hold steady.", "Get out whenever you need to."]; },
+      function(c){ return ["Strong work. Keep breathing.", ""]; },
+      function(c){ return ["The first minute is the hardest.", "It gets easier."]; }
+    ],
+    reached: [
+      function(c){ return ["Goal reached. Nice work.", "Get out whenever you feel done."]; },
+      function(c){ return ["You did it!", "Out when you're ready."]; },
+      function(c){ return ["Goal smashed!", "Listen to your body."]; },
+      function(c){ return ["Brrr-illiant!", "Time to warm up soon."]; },
+      function(c){ return ["That's the target. Well done.", "Stay only if you feel good."]; }
+    ]
+  };
+
+  /* pick a random message, never the same one twice in a row */
+  function pickBear(key, reroll){
+    var pool = BEAR[key];
+    if (reroll || ui.bear.key !== key || ui.bear.idx < 0 || ui.bear.idx >= pool.length){
+      var next = Math.floor(Math.random() * pool.length);
+      if (ui.bear.key === key && pool.length > 1 && next === ui.bear.idx) next = (next + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
+      ui.bear.key = key;
+      ui.bear.idx = next;
+    }
+    return pool[ui.bear.idx];
+  }
+
+  function bearView(stats, reroll){
+    var c = { streak: stats.currentStreak, days: stats.daysSince, week: weekCountOf(stats), goal: SETTINGS.weeklyGoal };
+    var mood, key, out;
+    if (ui.timerRunning){
+      mood = "plunge"; key = ui.timerAlerted ? "reached" : "plunge";
+    } else if (ui.celebrateUntil > Date.now()){
+      return { mood: "party", line: ui.celebrateMsg, sub: "" };
+    } else if (!STATE.sessions.length){
+      mood = "cool"; key = "first";
+    } else if (stats.daysSince === 0){
+      mood = "proud"; key = "today";
+    } else if (stats.daysSince >= 3){
+      mood = "sleepy"; key = "sleepy";
+    } else {
+      mood = "cool"; key = "ready";
+    }
+    out = pickBear(key, reroll)(c);
+    return { mood: mood, line: out[0], sub: out[1] };
+  }
+
+  /* the bear changes what it says at random times */
+  var bearTimer = null;
+  function scheduleBear(){
+    if (bearTimer) clearTimeout(bearTimer);
+    var wait = (ui.timerRunning ? 15000 : 20000) + Math.random() * (ui.timerRunning ? 25000 : 40000);
+    bearTimer = setTimeout(function(){
+      var m = document.querySelector(".bubble-main");
+      if (m && ui.tab === "home" && !ui.sheet && ui.celebrateUntil <= Date.now() && document.visibilityState !== "hidden"){
+        var v = bearView(computeStats(STATE.sessions), true);
+        m.textContent = v.line;
+        var sb = document.querySelector(".bubble-sub");
+        if (sb){
+          if (v.sub) sb.textContent = v.sub; else if (sb.parentNode) sb.parentNode.removeChild(sb);
+        } else if (v.sub && m.parentNode){
+          var p = document.createElement("p");
+          p.className = "bubble-sub"; p.textContent = v.sub;
+          m.parentNode.appendChild(p);
+        }
+        var bub = document.querySelector(".bubble");
+        if (bub && bub.classList){ bub.classList.remove("swap"); void bub.offsetWidth; bub.classList.add("swap"); }
+      }
+      scheduleBear();
+    }, wait);
+  }
+
   function mascotTpl(stats){
-    var mood, line, sub = "";
     var m = new Date().getMonth(); /* scarf season: Nov to Mar */
     var winter = m >= 10 || m <= 2;
-    if (ui.timerRunning){
-      mood = "plunge";
-      line = ui.timerAlerted ? "Goal reached. Nice work." : "In the water.";
-      sub = "Steady breaths, long exhale.";
-    } else if (ui.celebrateUntil > Date.now()){
-      mood = "party";
-      line = ui.celebrateMsg;
-    } else if (!STATE.sessions.length){
-      mood = "cool";
-      line = "Ready for your first dip?";
-      sub = "Start the timer, then log it.";
-    } else if (stats.daysSince === 0){
-      mood = "proud";
-      line = stats.currentStreak > 1 ? "Day " + stats.currentStreak + " in a row." : "Nice dip today.";
-      sub = weekCountOf(stats) + " of " + SETTINGS.weeklyGoal + " days this week";
-    } else if (stats.daysSince >= 3){
-      mood = "sleepy";
-      line = "It's been " + stats.daysSince + " days.";
-      sub = "The water's waiting.";
-    } else {
-      mood = "cool";
-      line = "Ready when you are.";
-      sub = "Last dip " + (stats.daysSince === 1 ? "yesterday" : stats.daysSince + " days ago") + ".";
-    }
+    var v = bearView(stats, false);
     return (
       '<section class="mascot">' +
-        '<div class="mascot-art" aria-hidden="true">' + bearSvg(mood, winter) + '</div>' +
+        '<div class="mascot-art" aria-hidden="true">' + bearSvg(v.mood, winter) + '</div>' +
         '<div class="bubble facet" role="status">' +
-          '<p class="bubble-main">' + escapeHtml(line) + '</p>' +
-          (sub ? '<p class="bubble-sub">' + escapeHtml(sub) + '</p>' : '') +
+          '<p class="bubble-main">' + escapeHtml(v.line) + '</p>' +
+          (v.sub ? '<p class="bubble-sub">' + escapeHtml(v.sub) + '</p>' : '') +
         '</div>' +
       '</section>'
     );
@@ -1561,6 +1665,7 @@
   });
   resumeTimer();
   renderApp();
+  scheduleBear();
   if ("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js").catch(function(){});
   }
