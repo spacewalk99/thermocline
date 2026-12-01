@@ -469,10 +469,12 @@
   }
 
   var alertAudio = null;
+  var alertUrl = null;
+  var silentUrl = null;
 
   /* build a 5 second two-note alert as a WAV file in memory */
-  function makeAlertUrl(){
-    var rate = 22050, secs = 5, n = rate * secs;
+  function makeAlertUrl(silent){
+    var rate = 22050, secs = silent ? 0.2 : 5, n = Math.round(rate * secs);
     var buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
     function str(o, t){ for (var i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); }
     str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE"); str(12, "fmt ");
@@ -483,7 +485,7 @@
       var t = i / rate, p = Math.floor(t / 0.5), local = t - p * 0.5;
       var f = p % 2 === 0 ? 880 : 1175;
       var env = Math.min(1, local / 0.02) * Math.max(0, 1 - local / 0.42);
-      v.setInt16(44 + i * 2, Math.round(Math.sin(2 * Math.PI * f * t) * env * 0.85 * 32767), true);
+      v.setInt16(44 + i * 2, silent ? 0 : Math.round(Math.sin(2 * Math.PI * f * t) * env * 0.85 * 32767), true);
     }
     return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
   }
@@ -491,25 +493,27 @@
   function getAlertAudio(){
     if (!alertAudio){
       try {
-        alertAudio = new Audio(makeAlertUrl());
+        alertUrl = makeAlertUrl(false);
+        silentUrl = makeAlertUrl(true);
+        alertAudio = new Audio(silentUrl);
         alertAudio.preload = "auto";
       } catch (e) { alertAudio = null; }
     }
     return alertAudio;
   }
 
-  /* call from a tap: lets the browser play the alert later without another tap */
+  /* call from a tap: plays 0.2 s of silence so the browser lets the alert play later without another tap */
   function unlockAudio(){
     try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
     getAudio();
     var a = getAlertAudio();
     if (!a) return;
     try {
-      a.muted = true;
+      a.src = silentUrl;
+      a.volume = 1;
       var pr = a.play();
-      var done = function(){ try { a.pause(); a.currentTime = 0; } catch (e) {} a.muted = false; };
-      if (pr && pr.then) pr.then(done, function(){ a.muted = false; }); else done();
-    } catch (e) { a.muted = false; }
+      if (pr && pr.catch) pr.catch(function(){});
+    } catch (e) {}
   }
 
   function playAlertSound(){
@@ -517,7 +521,9 @@
     var a = getAlertAudio();
     if (a){
       try {
-        a.muted = false; a.volume = 1; a.currentTime = 0;
+        a.muted = false; a.volume = 1;
+        if (a.src !== alertUrl) a.src = alertUrl;
+        a.currentTime = 0;
         var pr = a.play();
         if (pr && pr.catch) pr.catch(function(){ beep(); });
         return;
