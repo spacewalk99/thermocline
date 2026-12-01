@@ -1,6 +1,6 @@
 # Thermocline
 
-A cold plunge / cold dip tracker. Timer, streaks, temperature trend chart, achievement badges, a weekly goal, a timer goal with sound or vibration alert, a breathing guide, depth levels, personal records, a polar bear mascot, and a session log.
+A cold plunge / cold dip tracker. Timer, streaks, temperature trend chart, achievement badges, a weekly goal, a timer goal with sound or vibration alert, a breathing guide, depth levels, personal records, a polar bear mascot, and a session log, in a playful timer-first design with a tab bar and one-tap quick save.
 Plain HTML, CSS and JS: no build step, no dependencies.
 
 Data is saved in your browser (localStorage). Use **Export log** / **Import log** at the bottom of the page to back up or move it between devices.

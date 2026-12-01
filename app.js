@@ -48,7 +48,9 @@
   var SETTINGS = loadSettings();
   var syncNotice = null;
 
+  var RING_C = 603.19; /* circumference of the timer ring, r = 96 */
   var ui = {
+    tab: "home",        /* home | log | progress | more */
     breatheStart: 0,
     celebrateUntil: 0,
     celebrateMsg: "",
@@ -143,6 +145,16 @@
   }
 
   /* ---------- stats ---------- */
+  function lastTempC(){
+    for (var i = 0; i < STATE.sessions.length; i++){
+      var t = STATE.sessions[i].tempC;
+      if (t != null && !isNaN(t)) return t;
+    }
+    return null;
+  }
+
+  function ringOffset(frac){ return (RING_C * (1 - Math.max(0, Math.min(1, frac)))).toFixed(1); }
+
   function dayDiff(fromISO, toDate){
     var a = new Date(fromISO + "T00:00:00");
     var b = new Date(localDateStr(toDate) + "T00:00:00");
@@ -493,6 +505,8 @@
     ui.timerElapsed = Math.floor((Date.now() - ui.timerStart) / 1000);
     var el = document.getElementById("timerDigits");
     if (el) el.textContent = fmtClock(ui.timerElapsed);
+    var mini = document.getElementById("miniDigits");
+    if (mini) mini.textContent = fmtClock(ui.timerElapsed);
     if (ui.breatheStart){
       if (!breatheActive()){
         ui.breatheStart = 0;
@@ -503,8 +517,8 @@
       }
     }
     if (ui.timerGoalSec){
-      var bar = document.getElementById("timerBar");
-      if (bar) bar.style.width = Math.min(100, ui.timerElapsed / ui.timerGoalSec * 100) + "%";
+      var ring = document.getElementById("timerRing");
+      if (ring) ring.style.strokeDashoffset = ringOffset(ui.timerElapsed / ui.timerGoalSec);
       if (!ui.timerAlerted && ui.timerElapsed >= ui.timerGoalSec){
         ui.timerAlerted = true;
         saveTimer();
@@ -560,7 +574,7 @@
 
   function stopTimer(){
     var elapsed = endTimer();
-    ui.sheet = { mode: "new", durationSec: elapsed, id: null };
+    ui.sheet = { mode: "new", durationSec: elapsed, id: null, expand: false, fromTimer: true };
     renderApp();
   }
 
@@ -571,15 +585,42 @@
   }
 
   function openManualLog(){
-    ui.sheet = { mode: "new", durationSec: 0, id: null };
+    ui.sheet = { mode: "new", durationSec: 0, id: null, expand: true };
     renderApp();
+  }
+
+  /* one-tap path: prefill with the last dip's length and temperature */
+  function openRepeatLast(){
+    var last = STATE.sessions[0];
+    if (!last) return openManualLog();
+    ui.sheet = { mode: "new", durationSec: last.durationSec, id: null, expand: false };
+    renderApp();
+  }
+
+  function stepTemp(delta){
+    var el = document.getElementById("fTemp");
+    if (!el) return;
+    var v = parseFloat(el.value);
+    if (isNaN(v)){
+      var l = lastTempC();
+      v = l != null ? (ui.unit === "F" ? cToF(l) : l) : (ui.unit === "F" ? 50 : 10);
+    }
+    el.value = Math.round((v + delta) * 10) / 10;
+  }
+
+  function goTab(tab){
+    if (tab !== "home" && tab !== "log" && tab !== "progress" && tab !== "more") return;
+    ui.tab = tab;
+    ui.chartTooltip = null;
+    renderApp();
+    if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
   }
 
   function openEdit(id){
     var s = null;
     for (var i = 0; i < STATE.sessions.length; i++) if (STATE.sessions[i].id === id) s = STATE.sessions[i];
     if (!s) return;
-    ui.sheet = { mode: "edit", durationSec: s.durationSec, id: id };
+    ui.sheet = { mode: "edit", durationSec: s.durationSec, id: id, expand: true };
     renderApp();
   }
 
@@ -677,14 +718,9 @@
   function headerTpl(stats){
     return (
       '<header class="topbar">' +
-        '<div class="brand">' +
-          '<div class="brand-mark" aria-hidden="true"></div>' +
-          '<div>' +
-            '<h1 class="brand-title">Thermocline</h1>' +
-            '<p class="brand-sub">cold plunge log</p>' +
-          '</div>' +
-        '</div>' +
-        '<div class="streak-badge facet" title="Current streak">' +
+        '<h1 class="brand-title">Thermocline</h1>' +
+        '<div class="streak-badge" title="Current streak">' +
+          '<span class="streak-fire" aria-hidden="true">\u{1F525}</span>' +
           '<span class="streak-num">' + stats.currentStreak + '</span>' +
           '<span class="streak-label">day' + (stats.currentStreak === 1 ? '' : 's') + '</span>' +
         '</div>' +
@@ -832,40 +868,52 @@
   function goalLabel(sec){ return sec ? (sec / 60) + "m" : "No goal"; }
 
   function timerTpl(){
-    if (ui.timerRunning){
-      var g = ui.timerGoalSec;
-      var label = g ? (ui.timerAlerted ? "Goal reached" : "Goal " + fmtClock(g)) : "In the water";
-      var pct = g ? Math.min(100, ui.timerElapsed / g * 100) : 0;
-      return (
-        '<section class="timer-card facet running">' +
+    var running = ui.timerRunning;
+    var g = running ? ui.timerGoalSec : SETTINGS.goalSec;
+    var frac = running ? (g ? ui.timerElapsed / g : 1) : 0;
+    var label = running ? (g ? (ui.timerAlerted ? "Goal reached!" : "Goal " + fmtClock(g)) : "In the water") : (g ? "Goal" : "Ready?");
+    var digits = running ? fmtClock(ui.timerElapsed) : fmtClock(g || 0);
+
+    var ring =
+      '<div class="ring-wrap' + (running ? ' running' : '') + (ui.timerAlerted ? ' reached' : '') + '">' +
+        '<svg class="ring" viewBox="0 0 220 220" aria-hidden="true" focusable="false">' +
+          '<circle class="ring-bg" cx="110" cy="110" r="96"></circle>' +
+          '<circle class="ring-fg" id="timerRing" cx="110" cy="110" r="96" style="stroke-dasharray:' + RING_C + ';stroke-dashoffset:' + ringOffset(frac) + '"></circle>' +
+        '</svg>' +
+        '<div class="ring-center">' +
           '<p class="timer-label">' + label + '</p>' +
-          '<p class="timer-digits' + (ui.timerAlerted ? ' reached' : '') + '" id="timerDigits">' + fmtClock(ui.timerElapsed) + '</p>' +
+          '<p class="timer-digits' + (running ? '' : ' idle') + (ui.timerAlerted ? ' reached' : '') + '" id="timerDigits">' + digits + '</p>' +
+        '</div>' +
+      '</div>';
+
+    if (running){
+      return (
+        '<section class="timer-card running">' +
+          ring +
           (breatheActive() ? '<div class="breathe" id="breathe"><div class="breathe-ring" style="animation-delay:' + (-((Date.now() - ui.breatheStart) % BREATHE_CYCLE)) + 'ms"></div><p class="breathe-text" id="breatheText">' + breatheText() + '</p></div>' : '') +
-          (g ? '<div class="timer-bar"><i id="timerBar" style="width:' + pct.toFixed(1) + '%"></i></div>' : '') +
-          '<button class="btn btn-stop facet" data-action="stop-timer" type="button">Stop &amp; log</button>' +
-          (breatheActive() ? '' : '<button class="btn-ghost" data-action="start-breathing" type="button">Breathing guide</button>') +
-          '<button class="btn-ghost" data-action="discard-timer" type="button">Discard</button>' +
+          '<button class="btn btn-stop" data-action="stop-timer" type="button">Stop &amp; log</button>' +
+          '<div class="link-row">' +
+            (breatheActive() ? '' : '<button class="btn-ghost" data-action="start-breathing" type="button">Breathing guide</button>') +
+            '<button class="btn-ghost" data-action="discard-timer" type="button">Discard</button>' +
+          '</div>' +
         '</section>'
       );
     }
-    var chips = GOAL_OPTIONS.map(function(g){
-      var on = SETTINGS.goalSec === g;
-      return '<button type="button" class="goal-chip' + (on ? ' active' : '') + '" aria-pressed="' + on + '" data-action="set-goal" data-goal="' + g + '">' + goalLabel(g) + '</button>';
+
+    var chips = GOAL_OPTIONS.map(function(gg){
+      var on = SETTINGS.goalSec === gg;
+      return '<button type="button" class="goal-chip' + (on ? ' active' : '') + '" aria-pressed="' + on + '" data-action="set-goal" data-goal="' + gg + '">' + goalLabel(gg) + '</button>';
     }).join("");
-    var alertChips =
-      '<button type="button" class="goal-chip' + (SETTINGS.sound ? ' active' : '') + '" aria-pressed="' + SETTINGS.sound + '" data-action="toggle-sound">Sound</button>' +
-      (canVibrate() ? '<button type="button" class="goal-chip' + (SETTINGS.vibrate ? ' active' : '') + '" aria-pressed="' + SETTINGS.vibrate + '" data-action="toggle-vibrate">Vibrate</button>' : '') +
-      '<button type="button" class="goal-chip' + (SETTINGS.breathe ? ' active' : '') + '" aria-pressed="' + SETTINGS.breathe + '" data-action="toggle-breathe">Breathing</button>' +
-      '<button type="button" class="goal-chip" data-action="test-alert">Test alert</button>';
+    var last = STATE.sessions[0];
     return (
-      '<section class="timer-card facet">' +
-        '<p class="timer-label">Ready when you are</p>' +
-        '<p class="timer-digits idle">' + fmtClock(SETTINGS.goalSec || 0) + '</p>' +
+      '<section class="timer-card">' +
+        ring +
         '<div class="goal-row" role="group" aria-label="Timer goal">' + chips + '</div>' +
-        '<div class="goal-row" role="group" aria-label="Alerts and breathing guide">' + alertChips + '</div>' +
-        (canVibrate() ? '' : '<p class="goal-note">Vibration isn&rsquo;t available in this browser, so the goal alert is sound only.</p>') +
-        '<button class="btn btn-start facet" data-action="start-timer" type="button">Start plunge</button>' +
-        '<button class="btn-ghost" data-action="manual-log" type="button">Log without timer</button>' +
+        '<button class="btn btn-start" data-action="start-timer" type="button">Start plunge</button>' +
+        '<div class="quick-row">' +
+          '<button class="btn-quick" data-action="manual-log" type="button"><span aria-hidden="true">\u270D\uFE0F</span> Log a dip</button>' +
+          (last ? '<button class="btn-quick" data-action="repeat-last" type="button"><span aria-hidden="true">\u{1F501}</span> Repeat last</button>' : '') +
+        '</div>' +
       '</section>'
     );
   }
@@ -891,7 +939,7 @@
     );
   }
 
-  function weeklyTpl(stats){
+  function weeklyTpl(stats, editable){
     var today = new Date();
     var dow = (today.getDay() + 6) % 7; /* Monday = 0 */
     var count = 0, cells = "";
@@ -907,10 +955,10 @@
         '<div class="week-head">' +
           '<div><p class="section-label">This week</p>' +
           '<p class="week-count"><span class="stat-value">' + count + ' / ' + goal + '</span> <span class="stat-unit">days' + (count >= goal ? ' &middot; goal met' : '') + '</span></p></div>' +
-          '<div class="week-goal">' +
+          (editable ? '<div class="week-goal">' +
             '<button type="button" data-action="weekly-goal-dec" aria-label="Lower weekly goal">&minus;</button>' +
             '<button type="button" data-action="weekly-goal-inc" aria-label="Raise weekly goal">+</button>' +
-          '</div>' +
+          '</div>' : '') +
         '</div>' +
         '<div class="day-strip">' + cells + '</div>' +
       '</section>'
@@ -1097,7 +1145,7 @@
           '<p class="section-label">Log</p>' +
           '<div class="empty-state facet">' +
             '<p>No plunges yet.</p>' +
-            '<p class="empty-sub">Start the timer, or log one manually, to begin your streak.</p>' +
+            '<p class="empty-sub">Start the timer on the Dip tab, or log one manually, to begin your streak.</p>' +
           '</div>' +
         '</section>'
       );
@@ -1171,11 +1219,20 @@
     var durationSec = existing ? existing.durationSec : ui.sheet.durationSec;
     var minutes = Math.floor(durationSec / 60);
     var seconds = durationSec % 60;
+
+    var tempC = null, prefilled = false;
+    if (existing){
+      if (existing.tempC != null) tempC = existing.tempC;
+    } else {
+      tempC = lastTempC();
+      prefilled = tempC != null;
+    }
     var tempVal = "";
-    if (existing && existing.tempC != null){
-      var t = ui.unit === "F" ? cToF(existing.tempC) : existing.tempC;
+    if (tempC != null){
+      var t = ui.unit === "F" ? cToF(tempC) : tempC;
       tempVal = Math.round(t * 10) / 10;
     }
+
     var note = existing ? existing.note : "";
     var feeling = existing ? existing.feeling : null;
     var todayStr = localDateStr(new Date());
@@ -1183,72 +1240,138 @@
 
     var chips = FEELINGS.map(function(f){
       var pressed = f.id === feeling;
-      return '<button type="button" class="feeling-chip facet feeling-' + f.id + (pressed ? ' active' : '') + '" data-feeling="' + f.id + '" aria-pressed="' + (pressed ? 'true' : 'false') + '" data-action="pick-feeling"><span class="feeling-emoji" aria-hidden="true">' + f.emoji + '</span>' + f.label + '</button>';
+      return '<button type="button" class="feeling-chip feeling-' + f.id + (pressed ? ' active' : '') + '" data-feeling="' + f.id + '" aria-pressed="' + (pressed ? 'true' : 'false') + '" data-action="pick-feeling"><span class="feeling-emoji" aria-hidden="true">' + f.emoji + '</span><span class="feeling-text">' + f.label + '</span></button>';
     }).join("");
+
+    var title = isEdit ? "Edit dip" : (ui.sheet.fromTimer ? "Nice dip!" : "Log a dip");
 
     return (
       '<div class="sheet-overlay" data-action="close-sheet-bg">' +
-        '<div class="sheet facet" role="dialog" aria-modal="true" aria-label="Log a plunge">' +
+        '<div class="sheet" role="dialog" aria-modal="true" aria-label="' + title + '">' +
           '<div class="sheet-handle"></div>' +
-          '<h2 class="sheet-title">' + (isEdit ? 'Edit session' : 'Log this plunge') + '</h2>' +
-          '<label class="field">' +
-            '<span class="field-label">Date</span>' +
-            '<input id="fDate" type="date" max="' + todayStr + '" value="' + dateVal + '">' +
-          '</label>' +
-          '<div class="field-row">' +
-            '<label class="field">' +
-              '<span class="field-label">Minutes</span>' +
-              '<input id="fMinutes" type="number" inputmode="numeric" min="0" max="120" value="' + minutes + '">' +
-            '</label>' +
-            '<label class="field">' +
-              '<span class="field-label">Seconds</span>' +
-              '<input id="fSeconds" type="number" inputmode="numeric" min="0" max="59" value="' + seconds + '">' +
-            '</label>' +
-          '</div>' +
-          '<div class="field-row">' +
-            '<label class="field grow">' +
-              '<span class="field-label">Water temp</span>' +
-              '<input id="fTemp" type="number" inputmode="decimal" step="0.5" placeholder="e.g. 6" value="' + tempVal + '">' +
-            '</label>' +
-            unitToggleTpl() +
+          '<p class="sheet-kicker">' + title + '</p>' +
+          '<p class="sheet-dur" id="sheetDur">' + fmtClock(durationSec) + '</p>' +
+          '<div class="field">' +
+            '<span class="field-label">Water temp</span>' +
+            '<div class="temp-row">' +
+              '<div class="stepper">' +
+                '<button type="button" class="step-btn" data-action="temp-dec" aria-label="Colder by one degree">&minus;</button>' +
+                '<input id="fTemp" type="number" inputmode="decimal" step="0.5" placeholder="&deg;" aria-label="Water temperature" value="' + tempVal + '">' +
+                '<button type="button" class="step-btn" data-action="temp-inc" aria-label="Warmer by one degree">+</button>' +
+              '</div>' +
+              unitToggleTpl() +
+            '</div>' +
+            (prefilled ? '<p class="field-hint">Same as your last dip. Change it if the water was different.</p>' : '') +
           '</div>' +
           '<div class="field">' +
             '<span class="field-label">How did it feel?</span>' +
             '<div class="feeling-row">' + chips + '</div>' +
           '</div>' +
-          '<label class="field">' +
-            '<span class="field-label">Notes <span class="field-optional">optional</span></span>' +
-            '<textarea id="fNote" rows="2" maxlength="240" placeholder="Breathing, focus, anything worth remembering&hellip;">' + escapeHtml(note) + '</textarea>' +
-          '</label>' +
+          '<details class="more"' + (ui.sheet.expand ? ' open' : '') + '>' +
+            '<summary>Edit time, date or add a note</summary>' +
+            '<label class="field">' +
+              '<span class="field-label">Date</span>' +
+              '<input id="fDate" type="date" max="' + todayStr + '" value="' + dateVal + '">' +
+            '</label>' +
+            '<div class="field-row">' +
+              '<label class="field">' +
+                '<span class="field-label">Minutes</span>' +
+                '<input id="fMinutes" type="number" inputmode="numeric" min="0" max="120" value="' + minutes + '">' +
+              '</label>' +
+              '<label class="field">' +
+                '<span class="field-label">Seconds</span>' +
+                '<input id="fSeconds" type="number" inputmode="numeric" min="0" max="59" value="' + seconds + '">' +
+              '</label>' +
+            '</div>' +
+            '<label class="field">' +
+              '<span class="field-label">Notes <span class="field-optional">optional</span></span>' +
+              '<textarea id="fNote" rows="2" maxlength="240" placeholder="Breathing, focus, anything worth remembering&hellip;">' + escapeHtml(note) + '</textarea>' +
+            '</label>' +
+          '</details>' +
           '<div class="sheet-actions">' +
-            (isEdit ? '<button type="button" class="btn-ghost danger" data-action="delete-session" data-id="' + ui.sheet.id + '">' + (ui.pendingDelete === ui.sheet.id ? 'Tap again to delete' : 'Delete') + '</button>' : '<span></span>') +
-            '<button type="button" class="btn btn-save facet" data-action="save-session">Save</button>' +
+            (isEdit ? '<button type="button" class="btn-ghost danger" data-action="delete-session" data-id="' + ui.sheet.id + '">' + (ui.pendingDelete === ui.sheet.id ? 'Tap again to delete' : 'Delete') + '</button>' : '<button type="button" class="btn-ghost" data-action="close-sheet">Cancel</button>') +
+            '<button type="button" class="btn btn-save" data-action="save-session">Save</button>' +
           '</div>' +
         '</div>' +
       '</div>'
     );
   }
 
+  /* ---------- screens ---------- */
+  function screenTitle(text){ return '<h2 class="screen-title">' + text + '</h2>'; }
+
+  function homeTpl(stats){
+    return mascotTpl(stats) + timerTpl() + weeklyTpl(stats, false);
+  }
+
+  function logTpl(){
+    return screenTitle("Your dips") + historyTpl();
+  }
+
+  function progressTpl(stats){
+    return (
+      screenTitle("Progress") +
+      depthTpl(stats) +
+      statsTpl(stats) +
+      chartTpl(STATE.sessions, ui.unit) +
+      recordsTpl(stats) +
+      badgesTpl(stats) +
+      dayStripTpl(stats)
+    );
+  }
+
+  function settingsTpl(stats){
+    var alertChips =
+      '<button type="button" class="goal-chip' + (SETTINGS.sound ? ' active' : '') + '" aria-pressed="' + SETTINGS.sound + '" data-action="toggle-sound">Sound</button>' +
+      (canVibrate() ? '<button type="button" class="goal-chip' + (SETTINGS.vibrate ? ' active' : '') + '" aria-pressed="' + SETTINGS.vibrate + '" data-action="toggle-vibrate">Vibrate</button>' : '') +
+      '<button type="button" class="goal-chip' + (SETTINGS.breathe ? ' active' : '') + '" aria-pressed="' + SETTINGS.breathe + '" data-action="toggle-breathe">Breathing guide</button>' +
+      '<button type="button" class="goal-chip" data-action="test-alert">Test alert</button>';
+    return (
+      screenTitle("More") +
+      '<section class="setting-card">' +
+        '<p class="section-label">Temperature unit</p>' + unitToggleTpl() +
+      '</section>' +
+      weeklyTpl(stats, true) +
+      '<section class="setting-card">' +
+        '<p class="section-label">Timer alerts</p>' +
+        '<div class="goal-row left" role="group" aria-label="Alerts and breathing guide">' + alertChips + '</div>' +
+        (canVibrate() ? '' : '<p class="goal-note">Vibration isn&rsquo;t available in this browser, so the goal alert is sound only.</p>') +
+      '</section>' +
+      backupTpl()
+    );
+  }
+
+  function tabbarTpl(){
+    var tabs = [
+      { id: "home", icon: "\u{1F9CA}", label: "Dip" },
+      { id: "log", icon: "\u{1F4D2}", label: "Log" },
+      { id: "progress", icon: "\u{1F3C5}", label: "Progress" },
+      { id: "more", icon: "\u2699\uFE0F", label: "More" }
+    ];
+    return (
+      '<nav class="tabbar" aria-label="Main">' +
+        tabs.map(function(tb){
+          var on = ui.tab === tb.id;
+          return '<button type="button" class="tab' + (on ? ' active' : '') + '" data-action="nav" data-tab="' + tb.id + '"' + (on ? ' aria-current="page"' : '') + '><span class="tab-icon" aria-hidden="true">' + tb.icon + '</span><span class="tab-label">' + tb.label + '</span></button>';
+        }).join("") +
+      '</nav>'
+    );
+  }
+
   function pageTpl(){
     var stats = computeStats(STATE.sessions);
+    var body = ui.tab === "log" ? logTpl() : ui.tab === "progress" ? progressTpl(stats) : ui.tab === "more" ? settingsTpl(stats) : homeTpl(stats);
+    var mini = (ui.timerRunning && ui.tab !== "home")
+      ? '<button type="button" class="mini-timer" data-action="nav" data-tab="home"><span aria-hidden="true">\u23F1\uFE0F</span> <span id="miniDigits">' + fmtClock(ui.timerElapsed) + '</span> <span class="mini-sub">Back to timer</span></button>'
+      : "";
     return (
       '<div class="page">' +
         headerTpl(stats) +
         noticeTpl() +
-        '<main class="main">' +
-          mascotTpl(stats) +
-          timerTpl() +
-          statsTpl(stats) +
-          depthTpl(stats) +
-          weeklyTpl(stats) +
-          dayStripTpl(stats) +
-          chartTpl(STATE.sessions, ui.unit) +
-          recordsTpl(stats) +
-          badgesTpl(stats) +
-          historyTpl() +
-          backupTpl() +
-        '</main>' +
+        '<main class="main">' + body + '</main>' +
       '</div>' +
+      mini +
+      tabbarTpl() +
       sheetTpl()
     );
   }
@@ -1260,8 +1383,8 @@
       document.documentElement.setAttribute("data-depth", String(depthInfo(computeStats(STATE.sessions).totalSec).index));
     }
     if (ui.sheet){
-      var mEl = document.getElementById("fMinutes");
-      if (mEl) mEl.focus({ preventScroll: true });
+      var fEl = ui.sheet.expand ? document.getElementById("fMinutes") : document.querySelector(".btn-save");
+      if (fEl && fEl.focus) fEl.focus({ preventScroll: true });
     }
   }
 
@@ -1273,6 +1396,11 @@
       case "start-timer": startTimer(); break;
       case "stop-timer": stopTimer(); break;
       case "manual-log": openManualLog(); break;
+      case "repeat-last": openRepeatLast(); break;
+      case "nav": goTab(t.getAttribute("data-tab")); break;
+      case "temp-dec": stepTemp(-1); break;
+      case "temp-inc": stepTemp(1); break;
+      case "close-sheet": closeSheet(); break;
       case "dismiss-notice": dismissBadgeNotice(); break;
       case "set-goal": SETTINGS.goalSec = parseInt(t.getAttribute("data-goal"), 10) || 0; saveSettings(); renderApp(); break;
       case "toggle-breathe": SETTINGS.breathe = !SETTINGS.breathe; saveSettings(); renderApp(); break;
@@ -1330,6 +1458,15 @@
   }
 
   root.addEventListener("click", onRootClick);
+  root.addEventListener("input", function(e){
+    var id = e.target && e.target.id;
+    if (id === "fMinutes" || id === "fSeconds"){
+      var m = Math.max(0, parseInt(document.getElementById("fMinutes").value, 10) || 0);
+      var sc = Math.max(0, Math.min(59, parseInt(document.getElementById("fSeconds").value, 10) || 0));
+      var d = document.getElementById("sheetDur");
+      if (d) d.textContent = fmtClock(m * 60 + sc);
+    }
+  });
   root.addEventListener("change", function(e){
     if (e.target && e.target.id === "importFile" && e.target.files && e.target.files[0]){
       importData(e.target.files[0]);
