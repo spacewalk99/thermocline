@@ -7,7 +7,7 @@
   var LS_SETTINGS_KEY = "thermocline:settings";
   var LS_TIMER_KEY = "thermocline:timer";
   var GOAL_OPTIONS = [0, 60, 120, 180, 300, 480, 600, 900];
-  var BREATHE_MS = 30000;   /* guide runs for the first 30 seconds */
+  var BREATHE_MS = 120000;  /* guide runs for the first 2 minutes */
   var BREATHE_CYCLE = 10000; /* 4s in, 6s out */
   /* depth: every minute in the water is one metre */
   var LEVELS = [
@@ -57,6 +57,7 @@
     timerGoalSec: 0,
     timerAlerted: false,
     badgeNotice: null,
+    toast: null,
     timerRunning: false,
     timerStart: 0,
     timerElapsed: 0,
@@ -74,6 +75,7 @@
   var tickHandle = null;
   var confirmTimeout = null;
   var badgeTimeout = null;
+  var toastTimeout = null;
 
   /* ---------- helpers ---------- */
   function pad2(n){ return (n < 10 ? "0" : "") + n; }
@@ -466,10 +468,75 @@
     }
   }
 
+  var alertAudio = null;
+
+  /* build a 5 second two-note alert as a WAV file in memory */
+  function makeAlertUrl(){
+    var rate = 22050, secs = 5, n = rate * secs;
+    var buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    function str(o, t){ for (var i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); }
+    str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE"); str(12, "fmt ");
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    str(36, "data"); v.setUint32(40, n * 2, true);
+    for (var i = 0; i < n; i++){
+      var t = i / rate, p = Math.floor(t / 0.5), local = t - p * 0.5;
+      var f = p % 2 === 0 ? 880 : 1175;
+      var env = Math.min(1, local / 0.02) * Math.max(0, 1 - local / 0.42);
+      v.setInt16(44 + i * 2, Math.round(Math.sin(2 * Math.PI * f * t) * env * 0.85 * 32767), true);
+    }
+    return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+  }
+
+  function getAlertAudio(){
+    if (!alertAudio){
+      try {
+        alertAudio = new Audio(makeAlertUrl());
+        alertAudio.preload = "auto";
+      } catch (e) { alertAudio = null; }
+    }
+    return alertAudio;
+  }
+
+  /* call from a tap: lets the browser play the alert later without another tap */
+  function unlockAudio(){
+    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
+    getAudio();
+    var a = getAlertAudio();
+    if (!a) return;
+    try {
+      a.muted = true;
+      var pr = a.play();
+      var done = function(){ try { a.pause(); a.currentTime = 0; } catch (e) {} a.muted = false; };
+      if (pr && pr.then) pr.then(done, function(){ a.muted = false; }); else done();
+    } catch (e) { a.muted = false; }
+  }
+
+  function playAlertSound(){
+    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
+    var a = getAlertAudio();
+    if (a){
+      try {
+        a.muted = false; a.volume = 1; a.currentTime = 0;
+        var pr = a.play();
+        if (pr && pr.catch) pr.catch(function(){ beep(); });
+        return;
+      } catch (e) {}
+    }
+    beep();
+  }
+
+  function showToast(msg){
+    ui.toast = msg;
+    if (toastTimeout) clearTimeout(toastTimeout);
+    toastTimeout = setTimeout(function(){ ui.toast = null; renderApp(); }, 3500);
+    renderApp();
+  }
+
   function canVibrate(){ return typeof navigator.vibrate === "function"; }
 
   function fireAlert(){
-    if (SETTINGS.sound) beep();
+    if (SETTINGS.sound) playAlertSound();
     if (SETTINGS.vibrate && canVibrate()){
       try { navigator.vibrate([400, 200, 400, 200, 400, 200, 400, 200, 400, 200, 700]); } catch (e) {}
     }
@@ -534,7 +601,7 @@
   }
 
   function startTimer(){
-    getAudio(); /* unlock sound on this tap, browsers require a user gesture */
+    unlockAudio(); /* unlock sound on this tap, browsers require a user gesture */
     ui.timerRunning = true;
     ui.timerStart = Date.now();
     ui.timerElapsed = 0;
@@ -746,6 +813,7 @@
         '<button type="button" class="notice-btn" data-action="snooze-backup">Later</button></div></div>';
     }
     if (ui.badgeNotice) out += '<div class="notice badge-notice" data-action="dismiss-notice" role="status">' + ui.badgeNotice.map(escapeHtml).join("<br>") + '</div>';
+    if (ui.toast) out += '<div class="notice toast" role="status">' + escapeHtml(ui.toast) + '</div>';
     if (syncNotice) out += '<div class="notice">' + escapeHtml(syncNotice) + '</div>';
     return out;
   }
@@ -1407,7 +1475,12 @@
       case "start-breathing": ui.breatheStart = Date.now(); renderApp(); break;
       case "toggle-sound": SETTINGS.sound = !SETTINGS.sound; saveSettings(); renderApp(); break;
       case "toggle-vibrate": SETTINGS.vibrate = !SETTINGS.vibrate; saveSettings(); renderApp(); break;
-      case "test-alert": fireAlert(); break;
+      case "test-alert":
+        fireAlert();
+        showToast(!SETTINGS.sound && !(SETTINGS.vibrate && canVibrate())
+          ? "Alerts are switched off. Turn on Sound to hear it."
+          : (SETTINGS.sound ? "Playing the alert. If you hear nothing, check the volume and the silent switch." : "Vibrating.") + (canVibrate() ? "" : " This browser can't vibrate."));
+        break;
       case "discard-timer": discardTimer(); break;
       case "weekly-goal-dec": SETTINGS.weeklyGoal = Math.max(1, SETTINGS.weeklyGoal - 1); saveSettings(); renderApp(); break;
       case "weekly-goal-inc": SETTINGS.weeklyGoal = Math.min(7, SETTINGS.weeklyGoal + 1); saveSettings(); renderApp(); break;

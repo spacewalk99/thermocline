@@ -290,3 +290,31 @@ input[type="date"]{min-height:50px;}
 .breathe-ring{width:136px; height:136px;}
 .breathe-text{font-size:17px; text-shadow:0 1px 0 rgba(255,255,255,0.6);}
 .ring-wrap{width:min(250px,70vw,32vh);}
+/* iPhone-sized home: keep Start in view without scrolling */
+.page{padding-top:max(10px, env(safe-area-inset-top)); padding-bottom:calc(96px + env(safe-area-inset-bottom));}
+.topbar{margin-bottom:6px;}
+.brand-title{font-size:26px;}
+.streak-badge{padding:3px 12px 3px 8px;}
+.main{gap:12px;}
+.mascot-art,.bear{width:84px;}
+.bubble{padding:9px 14px;}
+.bubble-main{font-size:17px;}
+.bubble-sub{font-size:12px;}
+.timer-card{padding:14px 16px 14px;}
+.ring-wrap{width:min(220px,62vw,27dvh); margin-bottom:10px;}
+.goal-row{margin:0 -16px 12px; padding:2px 16px 4px;}
+.goal-chip{padding:7px 14px;}
+.btn{padding:13px; font-size:20px;}
+.quick-row{margin-top:12px;}
+.btn-quick{padding:9px 8px;}
+.tabbar{padding:6px 12px max(8px, env(safe-area-inset-bottom));}
+.tab{padding:4px 0 3px;}
+.tab-icon{font-size:21px;}
+.timer-card.running .ring-wrap{width:min(190px,54vw,24dvh); margin-bottom:6px;}
+.breathe{height:112px; margin:0 0 8px;}
+.breathe-ring{width:100px; height:100px;}
+.breathe-text{font-size:15px;}
+.notice.toast{background:var(--accent); color:var(--on-bright);}
+.breathe{flex-direction:column; gap:6px; height:138px; margin:0 0 6px;}
+.breathe-ring{position:relative; width:96px; height:96px; flex-shrink:0;}
+.breathe-text{font-size:17px; text-shadow:none;}

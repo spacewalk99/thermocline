@@ -1,5 +1,5 @@
 /* Network-first, falls back to cache so the app opens offline. */
-var CACHE = "thermocline-v9";
+var CACHE = "thermocline-v10";
 var FILES = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
 
 self.addEventListener("install", function(e){
